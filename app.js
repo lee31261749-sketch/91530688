@@ -69,7 +69,7 @@
       group.problems.sort(function (a, b) { return Number(a.level) - Number(b.level); });
       return group;
     }).sort(function (a, b) {
-      return a.unit - b.unit || a.topic.localeCompare(b.topic, "ko");
+      return a.unit - b.unit; // stable sort keeps data order t1→t4 within a unit
     });
   }
 
@@ -396,9 +396,8 @@
 
   function openModal() {
     var label = document.getElementById("current-unit-label");
-    var current = activeUnit === "all" ? 1 : Number(activeUnit);
-    var unit = units.find(function (item) { return Number(item.no) === current; });
-    label.textContent = "— " + current + "단원" + (unit ? " " + unit.title : "");
+    var unit = units.find(function (item) { return Number(item.no) === Number(activeUnit); });
+    label.textContent = activeUnit === "all" ? "— 전체 단원" : "— " + activeUnit + "단원" + (unit ? " " + unit.title : "");
     modal.hidden = false;
     document.getElementById("close-pdf").focus();
   }
@@ -415,7 +414,7 @@
   function buildPrintDocument(includeSolutions, range) {
     var selected = range === "all"
       ? groups
-      : groups.filter(function (group) { return group.unit === (activeUnit === "all" ? 1 : Number(activeUnit)); });
+      : selectedGroups();
     var title = document.createElement("h1");
     title.className = "print-title";
     title.textContent = "까까 최상위 수학 · 중1 2학기";
