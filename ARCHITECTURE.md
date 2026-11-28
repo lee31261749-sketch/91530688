@@ -44,3 +44,41 @@ SVG 규칙: `viewBox` 필수, width/height 속성 없음, 색은 `currentColor`/
 - L1 기본: 개념 한 개, 1~2단계 계산.
 - L2 실력: 개념 2개 결합, 학교 시험 서술형 수준.
 - L3 최상위: '최상위수학'급 심화 — 보조선·경우 나누기·역추론·다단계. 3단계 이상 풀이.
+
+---
+# v2: 랜덤 생성기 (문항당 300개 이상 변형)
+
+정적 문제(data/geometry.js, data/solid-stats.js)는 **참고용 원본**이다. v2 에선 같은 60개 (unit, topic, level) 슬롯을 **생성기**로 바꾼다.
+
+로드 순서: data/units.js → data/engine.js → data/gen-u1.js … data/gen-u5.js → app.js
+
+```js
+BANK.generators.push({
+  id: "u1-t2-L3",            // 원본 문제 id 그대로
+  unit: 1, topic: "각과 맞꼭지각", level: 3,   // 원본과 동일
+  gen: function (R) {        // R = 시드 난수 도구 (engine.js)
+    var a = R.int(30, 80), b = R.int(20, 70);   // 매개변수
+    var ans = 180 - a - b;
+    var m = R.mc(ans, [a + b, 180 - a, ans + 10, 90 - a], function (v) { return v + "°"; });
+    return {
+      q: "…" + a + "° …",            // 수치가 매개변수로 바뀜
+      figure: "<svg viewBox=…>…</svg>",   // 매개변수 수치를 라벨로 표기. 각도/길이 비율도 대략 반영
+      choices: m.choices, answer: m.answer,
+      steps: ["…", "따라서 … = " + ans + "°이다. (정답 " + m.mark + ")"],
+      figureSol: null
+    };
+  }
+});
+```
+
+R 도구: `R.int(a,b)` 정수, `R.pick(arr)`, `R.shuffle(arr)`, `R.rand()`, `R.gcd`, `R.frac(n,d)` 기약분수 문자열,
+`R.mc(정답, 오답후보[], fmt)` → `{choices, answer, mark}` (중복 제거·자동 섞기. 오답 후보는 '흔한 실수값'으로 5개 이상 넉넉히).
+
+## 생성기 규칙
+- **정답은 반드시 매개변수로 계산**한다(하드코딩 금지). 풀이 단계도 같은 값으로 문자열을 만든다.
+- 매개변수 범위는 답이 깔끔하게(자연수 또는 간단한 분수, π 배수) 나오도록 **역으로 설계**한다. 예: 답을 먼저 뽑고 조건을 만든다.
+- 조건이 불가능한 조합(삼각형 안 됨, 음수 각, 0 도수 등)은 만들지 않는다 — 범위로 막거나 재추첨 루프(최대 100회).
+- **서로 다른 문제(q+figure 기준) 300개 이상**이 나와야 한다. 개념형(정다면체 설명, 작도 순서, 전개도 등)은 대상 도형·보기 문장·숫자 조합을 바꿔 최대한 늘리고, 정말 불가능하면 최소 40개 + 파일 상단 주석에 사유.
+- 난도 유지: L1/L2/L3 는 원본 문제와 같은 사고 구조·단계 수.
+- 그림: 원본 SVG 스타일 유지, 매개변수 값을 라벨로. 그림 속 수치 = 본문 수치.
+- 같은 시드 → 같은 결과(Math.random 금지, R 만 사용).
