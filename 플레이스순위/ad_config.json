@@ -1,0 +1,9 @@
+{
+  "_설명": "schedule: 요일별 광고 시간(끝 시각 미포함). '매일' 하나만 써도 됨. 네이버 광고에 설정한 시간과 똑같이 맞추세요.",
+  "schedule": { "매일": "11-14,17-21" },
+  "adgroup_names": [],
+  "daily_budget": 0,
+  "stats_lag_hours": 1,
+  "thresholds": { "bizmoney_min": 30000, "offhour_cost_max": 0 },
+  "popup": true
+}
