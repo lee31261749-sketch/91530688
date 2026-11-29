@@ -27,6 +27,15 @@ def test_logic():
                "named_points": [{"label": "x", "search": "y"}]})) == 1  # 좌표 미확정 지점은 측정 제외
     print("logic OK")
 
+def test_real_state():
+    """2026-11-29 실제 네이버 응답(가게 좌표, '배방닭갈비') — 춘천명품닭갈비 자연 4위."""
+    st = json.loads((Path(__file__).parent / "fixtures" / "real_state_baebang.json").read_text(encoding="utf-8"))
+    items, total = rank.parse_state(st)
+    r = rank.rank_target(items, {"name": "춘천명품닭갈비", "place_id": "1124086551"})
+    assert len(items) == 10 and total == 33 and r["organic_rank"] == 4 and r["exposed_rank"] == 4, r
+    assert rank.parse_state({"ROOT_QUERY": {}}) == ([], 0)
+    print("real-state OK")
+
 def test_browser():
     from playwright.sync_api import sync_playwright
     html = (Path(__file__).parent / "fixtures" / "place_list.html").read_text(encoding="utf-8")
@@ -49,4 +58,4 @@ def test_browser():
     print("browser OK")
 
 if __name__ == "__main__":
-    test_logic(); test_browser(); print("ALL PASS")
+    test_logic(); test_real_state(); test_browser(); print("ALL PASS")

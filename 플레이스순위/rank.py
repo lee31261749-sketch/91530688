@@ -40,6 +40,7 @@ CSV_FIELDS = [
 ]
 
 LIST_URL = "https://m.place.naver.com/restaurant/list?query={q}&x={lng}&y={lat}&entry=pll"
+SEARCH_URL = "https://m.place.naver.com/place/list?query={q}&x={lng}&y={lat}&entry=pll"
 
 # ---------------------------------------------------------------- 순수 로직(테스트 대상)
 
@@ -132,7 +133,76 @@ def walk_json(obj, found: dict, lists: list) -> None:
             walk_json(v, found, lists)
 
 
-# ---------------------------------------------------------------- 브라우저
+# ---------------------------------------------------------------- 빠른 방식(기본): 페이지에 실린 첫 화면 데이터
+
+UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+      "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
+
+
+class Captcha(Exception):
+    pass
+
+
+def fetch_state(url: str) -> dict:
+    """m.place 페이지의 window.__APOLLO_STATE__(첫 화면 데이터)를 받아온다."""
+    from urllib.request import Request, urlopen
+    req = Request(url, headers={"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9",
+                                "Referer": "https://m.place.naver.com/"})
+    html = urlopen(req, timeout=20).read().decode("utf-8", "replace")
+    m = re.search(r"window\.__APOLLO_STATE__\s*=\s*(\{.*?\});\s*\n", html, re.S)
+    if not m:
+        if "captcha" in html[:3000].lower():
+            raise Captcha("네이버 자동입력 방지(캡차) — 잠시 후 다시")
+        raise ValueError("페이지 구조 변경: __APOLLO_STATE__ 없음")
+    return json.loads(m.group(1))
+
+
+def parse_state(st: dict) -> tuple[list[dict], int]:
+    """Apollo 상태 → 화면 순서 목록(광고 칸 먼저, 그다음 자연 목록), 전체 결과 수."""
+    def deref(o):
+        return st.get(o["__ref"], {}) if isinstance(o, dict) and "__ref" in o else o
+
+    def item(o, ad):
+        o = deref(o)
+        return {"id": str(o.get("id", "")), "name": o.get("name", ""), "is_ad": ad,
+                "address": " ".join(x for x in (o.get("roadAddress"), o.get("address")) if x),
+                "x": o.get("x"), "y": o.get("y"), "distance": o.get("distance", "")}
+
+    best = None
+    for k, v in st.get("ROOT_QUERY", {}).items():
+        if not k.startswith("placeList") or not isinstance(v, dict):
+            continue
+        biz = deref(v.get("businesses")) or {}
+        if best is None or len(biz.get("items") or []) > len(best[1].get("items") or []):
+            ads = next((deref(a) for kk, a in v.items() if kk.startswith("adBusinesses")), {}) or {}
+            best = (ads, biz)
+    if not best:
+        return [], 0
+    ads, biz = best
+    items = [item(a, True) for a in ads.get("items") or []] + [item(b, False) for b in biz.get("items") or []]
+    return [i for i in items if i["id"]], int(biz.get("total") or 0)
+
+
+def check_point_fast(keyword: str, point: dict, cfg: dict) -> dict:
+    st = fetch_state(LIST_URL.format(q=quote(keyword), lng=point["lng"], lat=point["lat"]))
+    items, total = parse_state(st)
+    res = rank_target(items, cfg["target"])
+    res["source"], res["_items"], res["total_results"] = "fast", items, total
+    tgt = next((i for i in items if str(i["id"]) == res["place_id"]), None)
+    res["_target_xy"] = (float(tgt["y"]), float(tgt["x"])) if tgt and tgt.get("x") else None
+    return res
+
+
+def resolve_fast(query: str, near: dict) -> tuple[float, float] | None:
+    st = fetch_state(SEARCH_URL.format(q=quote(query), lng=near["lng"], lat=near["lat"]))
+    items, _ = parse_state(st)
+    for i in items:
+        if i.get("x") and i.get("y"):
+            return round(float(i["y"]), 6), round(float(i["x"]), 6)
+    return None
+
+
+# ---------------------------------------------------------------- 브라우저(대체 방식: mode="browser")
 
 DOM_JS = r"""
 () => {
@@ -169,9 +239,6 @@ SCROLL_JS = r"""
 NEXT_PAGE_SELECTORS = ['a:has-text("다음페이지")', 'a[aria-label*="다음"]', 'button:has-text("다음")']
 
 
-SEARCH_URL = "https://m.place.naver.com/place/list?query={q}&x={lng}&y={lat}&entry=pll"
-
-
 def first_xy(found: dict, lists: list, dom_ids: list[str]) -> tuple[float, float] | None:
     """검색 결과 1순위 장소의 (위도, 경도). 화면 순서 우선, 없으면 API 배열 순서."""
     order = dom_ids + [i["id"] for lst in lists for i in lst]
@@ -182,7 +249,7 @@ def first_xy(found: dict, lists: list, dom_ids: list[str]) -> tuple[float, float
     return None
 
 
-def resolve_named_points(browser, pw, cfg: dict) -> None:
+def resolve_named_points(browser, pw, cfg: dict) -> None:  # browser=None 이면 빠른 방식
     """named_points 중 좌표 없이 search(장소명)만 있는 것을 네이버 검색으로 좌표 확정.
     결과는 history/points_cache.json 에 저장해 다음부터는 다시 찾지 않는다."""
     cache_path = HIST / "points_cache.json"
@@ -197,6 +264,19 @@ def resolve_named_points(browser, pw, cfg: dict) -> None:
         q = p.get("search") or p["label"]
         if q in cache:
             p["lat"], p["lng"] = cache[q]
+            continue
+        if browser is None:
+            try:
+                xy = resolve_fast(q, a)
+            except Exception:
+                xy = None
+            if xy:
+                p["lat"], p["lng"] = xy
+                cache[q] = list(xy)
+                print(f"  ↳ '{p['label']}' 좌표 확인 {xy}")
+            else:
+                print(f"  ↳ '{p['label']}' 좌표를 찾지 못해 제외 — config.json 에 lat/lng 직접 입력 필요")
+            time.sleep(random.uniform(*cfg.get("delay_sec", [3, 6])))
             continue
         found, lists = {}, []
         ctx = new_context(browser, pw, a["lat"], a["lng"])
@@ -335,18 +415,37 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
 
-    from playwright.sync_api import sync_playwright
-    exe = os.environ.get("CHROMIUM_PATH") or None
+    fast = cfg.get("mode", "fast") != "browser" and not args.headed
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     rows, latest = [], []
-    with sync_playwright() as pw:
+    pw_cm = browser = pw = None
+    if not fast:
+        from playwright.sync_api import sync_playwright
+        pw_cm = sync_playwright()
+        pw = pw_cm.__enter__()
         browser = pw.chromium.launch(headless=cfg.get("headless", True) and not args.headed,
-                                     executable_path=exe)
+                                     executable_path=os.environ.get("CHROMIUM_PATH") or None)
+
+    def measure(kw, p, idx):
+        if fast:
+            return check_point_fast(kw, p, cfg)
+        ctx = new_context(browser, pw, p["lat"], p["lng"])
+        shot = None
+        if cfg.get("screenshot"):
+            (HIST / "shots").mkdir(parents=True, exist_ok=True)
+            shot = HIST / "shots" / f"{datetime.now():%Y%m%d_%H%M}_{kw}_{idx:02d}.png"
+        try:
+            return check_point(ctx, kw, p, cfg, shot)
+        finally:
+            ctx.close()
+
+    try:
         center = None
         resolve_named_points(browser, pw, cfg)
         points = build_points(cfg)
         for kw in cfg["keywords"]:
-            print(f"\n[{now}] 키워드 '{kw}'  (대상: {cfg['target'].get('place_id') or cfg['target']['name']})")
+            print(f"\n[{now}] 키워드 '{kw}'  (대상: {cfg['target'].get('place_id') or cfg['target']['name']})"
+                  f"  방식: {'빠른(첫 화면 10위까지)' if fast else '브라우저'}")
             print(f"{'지점':<20}{'노출':>5}{'자연':>5}{'광고칸':>6}{'수집':>5}  1위")
             idx = 0
             while idx < len(points):
@@ -354,34 +453,33 @@ def main(argv=None) -> int:
                     idx += 1
                     continue
                 p = points[idx]
-                ctx = new_context(browser, pw, p["lat"], p["lng"])
-                shot = None
-                if cfg.get("screenshot"):
-                    (HIST / "shots").mkdir(parents=True, exist_ok=True)
-                    shot = HIST / "shots" / f"{datetime.now():%Y%m%d_%H%M}_{kw}_{idx:02d}.png"
                 try:
-                    r = check_point(ctx, kw, p, cfg, shot)
+                    r = measure(kw, p, idx)
                     r["status"] = "found" if r["exposed_rank"] else ("not_found" if r["total_seen"] else "empty")
                 except Exception as e:  # 한 지점 실패가 전체를 멈추지 않게
-                    r = {"status": "error", "error": str(e).splitlines()[0][:160], "total_seen": 0}
-                finally:
-                    ctx.close()
-                # 첫 측정에서 가게 실제 좌표를 알게 되면 링을 가게 기준으로 다시 잡는다
-                if center is None and r.get("_target_xy") and args.once_point is None:
+                    r = {"status": "captcha" if isinstance(e, Captcha) else "error",
+                         "error": str(e).splitlines()[0][:160], "total_seen": 0}
+                # 가게 실제 좌표를 알게 되면 링을 가게 기준으로 다시 잡는다(설정에 이미 가게 좌표면 생략)
+                if (center is None and r.get("_target_xy") and args.once_point is None
+                        and not cfg["anchor"].get("is_store")):
                     center = r["_target_xy"]
                     points = points[:idx + 1] + build_points(cfg, center, "가게")
                     print(f"  ↳ 가게 좌표 확인 {center} — 이후 지점은 가게 기준으로 측정")
                 row = {"checked_at": now, "keyword": kw, "point": p["label"],
                        "lat": p["lat"], "lng": p["lng"], **{k: r.get(k) for k in CSV_FIELDS if k in r}}
                 rows.append(row)
-                latest.append({**row, "list": [{k: i.get(k) for k in ("id", "name", "is_ad")}
+                latest.append({**row, "list": [{k: i.get(k) for k in ("id", "name", "is_ad", "distance")}
                                                for i in r.get("_items", [])][:60]})
-                print(f"{p['label']:<20}{fmt(r.get('exposed_rank')):>5}{fmt(r.get('organic_rank')):>5}"
+                out = (lambda v: f">{r['total_seen']}" if r.get("status") == "not_found" and v is None else fmt(v))
+                print(f"{p['label']:<20}{out(r.get('exposed_rank')):>5}{out(r.get('organic_rank')):>5}"
                       f"{fmt(r.get('ad_rank')):>6}{fmt(r.get('total_seen')):>5}  {r.get('top1') or r.get('error', '')}")
                 idx += 1
                 if idx < len(points):
                     time.sleep(random.uniform(*cfg.get("delay_sec", [3, 6])))
-        browser.close()
+    finally:
+        if browser:
+            browser.close()
+            pw_cm.__exit__(None, None, None)
     path = append_csv(rows)
     (HIST / "latest.json").write_text(json.dumps(latest, ensure_ascii=False, indent=1), encoding="utf-8")
     found = [r for r in rows if r.get("exposed_rank")]
