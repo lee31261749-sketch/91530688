@@ -9,8 +9,9 @@
      `tests/test_rank.py` 에 그 파일로 순위를 확인하는 테스트를 추가해 재발 방지.
 3. 내 가게 **place_id** 확인: 출력/`history/latest.json` 에서 '춘천명품닭갈비'(배방로14번길 26) id 를 찾아 `config.json` target.place_id 에 넣어라
    (같은 상호의 다른 지점과 혼동 방지).
-4. `config.json` 의 `(대략)` 좌표(anchor, 배방역, 천안아산역)를 네이버 지도에서 실제 좌표로 고치고 라벨의 '(대략)' 삭제.
-   왕세모님께 손님이 많이 오는 동네(아파트 단지·학교·역) 3~5곳을 물어 named_points 에 추가.
+4. named_points(효성해링턴플레이스·공수리·배방역·천안아산역)는 `search` 로 자동 좌표를 찾는다. 첫 실행 후
+   `history/points_cache.json` 좌표가 네이버 지도상 실제 위치와 맞는지 확인하고, 틀리면 config 에 lat/lng 직접 입력.
+   anchor `(대략)` 좌표도 실제 값으로 고칠 것.
 5. 위치가 정말 반영되는지 검증: 가게 0km 와 북3km 결과의 1위가 다른지 확인. 같다면 URL 파라미터(x,y)나
    geolocation 이 무시되는 것이므로, 네이버 지도 앱 웹(`m.map.naver.com`) 등 대안을 조사해 보고.
 6. Windows 작업 스케줄러에 `run.bat auto` (인자가 있으면 pause 없이 종료)를 하루 2회(11:00, 17:00) 등록하는 방법을 README 에 추가.

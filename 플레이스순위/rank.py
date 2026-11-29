@@ -64,7 +64,7 @@ def build_points(cfg: dict, center: tuple[float, float] | None = None, center_la
         for d, n, e in (("북", km, 0), ("동", 0, km), ("남", -km, 0), ("서", 0, -km)):
             la, ln = offset_point(lat, lng, n, e)
             pts.append({"label": f"{base} {d}{km}km", "lat": la, "lng": ln})
-    pts.extend(cfg.get("named_points", []))
+    pts.extend(p for p in cfg.get("named_points", []) if p.get("lat") and p.get("lng"))
     return pts
 
 
@@ -167,6 +167,66 @@ SCROLL_JS = r"""
 """
 
 NEXT_PAGE_SELECTORS = ['a:has-text("다음페이지")', 'a[aria-label*="다음"]', 'button:has-text("다음")']
+
+
+SEARCH_URL = "https://m.place.naver.com/place/list?query={q}&x={lng}&y={lat}&entry=pll"
+
+
+def first_xy(found: dict, lists: list, dom_ids: list[str]) -> tuple[float, float] | None:
+    """검색 결과 1순위 장소의 (위도, 경도). 화면 순서 우선, 없으면 API 배열 순서."""
+    order = dom_ids + [i["id"] for lst in lists for i in lst]
+    for pid in order:
+        info = found.get(str(pid), {})
+        if info.get("x") and info.get("y"):
+            return round(float(info["y"]), 6), round(float(info["x"]), 6)
+    return None
+
+
+def resolve_named_points(browser, pw, cfg: dict) -> None:
+    """named_points 중 좌표 없이 search(장소명)만 있는 것을 네이버 검색으로 좌표 확정.
+    결과는 history/points_cache.json 에 저장해 다음부터는 다시 찾지 않는다."""
+    cache_path = HIST / "points_cache.json"
+    try:
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    except Exception:
+        cache = {}
+    a = cfg["anchor"]
+    for p in cfg.get("named_points", []):
+        if p.get("lat") and p.get("lng"):
+            continue
+        q = p.get("search") or p["label"]
+        if q in cache:
+            p["lat"], p["lng"] = cache[q]
+            continue
+        found, lists = {}, []
+        ctx = new_context(browser, pw, a["lat"], a["lng"])
+        page = ctx.new_page()
+
+        def on_resp(r):
+            try:
+                if "graphql" in r.url or "json" in (r.headers.get("content-type") or ""):
+                    walk_json(r.json(), found, lists)
+            except Exception:
+                pass
+        page.on("response", on_resp)
+        try:
+            page.goto(SEARCH_URL.format(q=quote(q), lng=a["lng"], lat=a["lat"]),
+                      wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_timeout(3000)
+            xy = first_xy(found, lists, [i["id"] for i in page.evaluate(DOM_JS)])
+        except Exception:
+            xy = None
+        finally:
+            ctx.close()
+        if xy:
+            p["lat"], p["lng"] = xy
+            cache[q] = list(xy)
+            print(f"  ↳ '{p['label']}' 좌표 확인 {xy}")
+        else:
+            print(f"  ↳ '{p['label']}' 좌표를 찾지 못해 제외 — config.json 에 lat/lng 직접 입력 필요")
+        time.sleep(random.uniform(*cfg.get("delay_sec", [3, 6])))
+    HIST.mkdir(exist_ok=True)
+    cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def new_context(browser, pw, lat, lng):
@@ -283,6 +343,7 @@ def main(argv=None) -> int:
         browser = pw.chromium.launch(headless=cfg.get("headless", True) and not args.headed,
                                      executable_path=exe)
         center = None
+        resolve_named_points(browser, pw, cfg)
         points = build_points(cfg)
         for kw in cfg["keywords"]:
             print(f"\n[{now}] 키워드 '{kw}'  (대상: {cfg['target'].get('place_id') or cfg['target']['name']})")

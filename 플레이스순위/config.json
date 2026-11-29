@@ -1,18 +1,46 @@
 {
-  "keywords": ["배방닭갈비"],
+  "keywords": [
+    "배방닭갈비"
+  ],
   "target": {
     "name": "춘천명품닭갈비",
     "place_id": "",
     "address_hint": "배방로14번길"
   },
-  "anchor": { "label": "배방읍 중심(대략)", "lat": 36.7740, "lng": 127.0530 },
-  "ring_km": [0, 1, 2, 3],
+  "anchor": {
+    "label": "배방읍 중심(대략)",
+    "lat": 36.774,
+    "lng": 127.053
+  },
+  "ring_km": [
+    0,
+    1,
+    2,
+    3
+  ],
   "named_points": [
-    { "label": "배방역(대략)",     "lat": 36.7754, "lng": 127.0526 },
-    { "label": "천안아산역(대략)", "lat": 36.7945, "lng": 127.1046 }
+    {
+      "label": "효성해링턴플레이스",
+      "search": "배방역효성해링턴플레이스아파트"
+    },
+    {
+      "label": "공수리",
+      "search": "아산 배방읍 공수리"
+    },
+    {
+      "label": "배방역",
+      "search": "배방역 1호선"
+    },
+    {
+      "label": "천안아산역",
+      "search": "천안아산역"
+    }
   ],
   "max_pages": 3,
   "headless": true,
   "screenshot": false,
-  "delay_sec": [3, 6]
+  "delay_sec": [
+    3,
+    6
+  ]
 }

@@ -22,6 +22,9 @@ def test_logic():
     rank.walk_json({"data": {"businesses": {"items": [{"id": "1234567", "name": "춘천명품닭갈비", "x": "127.05", "y": "36.77",
                      "roadAddress": "충남 아산시 배방읍 배방로14번길 26"}, {"id": "22222", "name": "b"}, {"id": "33333", "name": "c"}]}}}, found, lists)
     assert found["1234567"]["address"].endswith("26") and len(lists) == 1
+    assert rank.first_xy({"5": {"x": "127.1", "y": "36.8"}, "6": {"x": "1", "y": "2"}}, [[{"id": "6"}]], ["5"]) == (36.8, 127.1)
+    assert len(rank.build_points({"anchor": {"lat": 1, "lng": 2}, "ring_km": [0],
+               "named_points": [{"label": "x", "search": "y"}]})) == 1  # 좌표 미확정 지점은 측정 제외
     print("logic OK")
 
 def test_browser():
