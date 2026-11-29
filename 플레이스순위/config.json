@@ -1,0 +1,18 @@
+{
+  "keywords": ["배방닭갈비"],
+  "target": {
+    "name": "춘천명품닭갈비",
+    "place_id": "",
+    "address_hint": "배방로14번길"
+  },
+  "anchor": { "label": "배방읍 중심(대략)", "lat": 36.7740, "lng": 127.0530 },
+  "ring_km": [0, 1, 2, 3],
+  "named_points": [
+    { "label": "배방역(대략)",     "lat": 36.7754, "lng": 127.0526 },
+    { "label": "천안아산역(대략)", "lat": 36.7945, "lng": 127.1046 }
+  ],
+  "max_pages": 3,
+  "headless": true,
+  "screenshot": false,
+  "delay_sec": [3, 6]
+}

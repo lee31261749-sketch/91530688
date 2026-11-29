@@ -1,0 +1,340 @@
+"""네이버 플레이스 GPS 위치별 순위 측정기 (엔진 · 담당: Claude)
+
+사용법 (Windows):  run.bat            ← 처음엔 setup.bat 먼저
+         직접:      python rank.py [--config config.json] [--headed] [--once-point 0]
+
+동작 개요
+1) 모바일(iPhone) 브라우저로 위장 + GPS(geolocation)를 측정 지점 좌표로 설정
+2) m.place.naver.com/restaurant/list?query=키워드&x=경도&y=위도 를 연다
+3) 목록을 끝까지 스크롤(+다음 페이지)하며 화면 순서대로 업체를 수집
+   - '광고' 표시가 붙은 칸과 일반(자연) 칸을 따로 센다
+4) 내 가게(place_id 또는 상호)를 찾아 '광고 포함 노출 위치' / '자연 순위'를 기록
+5) history/ranks.csv 에 누적, history/latest.json 에 최신 결과 저장
+
+결과 해석
+- exposed_rank : 사용자가 스크롤하며 보는 실제 위치(광고 칸 포함). 1이면 맨 위.
+- organic_rank : 광고를 뺀 순수 검색 순위. 광고를 끄면 이 순위가 된다.
+- ad_rank      : 광고 칸으로 노출된 위치(광고 집행 중일 때). 없으면 빈칸.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import os
+import random
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+
+BASE = Path(__file__).resolve().parent
+HIST = BASE / "history"
+CSV_FIELDS = [
+    "checked_at", "keyword", "point", "lat", "lng", "status",
+    "exposed_rank", "organic_rank", "ad_rank", "total_seen", "ad_slots",
+    "place_id", "name", "top1", "top2", "top3", "source", "error",
+]
+
+LIST_URL = "https://m.place.naver.com/restaurant/list?query={q}&x={lng}&y={lat}&entry=pll"
+
+# ---------------------------------------------------------------- 순수 로직(테스트 대상)
+
+def offset_point(lat: float, lng: float, north_km: float, east_km: float) -> tuple[float, float]:
+    dlat = north_km / 110.574
+    dlng = east_km / (111.320 * math.cos(math.radians(lat)))
+    return round(lat + dlat, 6), round(lng + dlng, 6)
+
+
+def build_points(cfg: dict, center: tuple[float, float] | None = None, center_label: str = "") -> list[dict]:
+    """center(가게 좌표)가 있으면 가게 기준 링, 없으면 anchor 기준 링 + named_points."""
+    if center:
+        lat, lng, base = center[0], center[1], center_label or "가게"
+    else:
+        a = cfg["anchor"]
+        lat, lng, base = a["lat"], a["lng"], a.get("label", "기준점")
+    pts = []
+    for km in cfg.get("ring_km", [0]):
+        if km == 0:
+            pts.append({"label": f"{base} 0km", "lat": lat, "lng": lng})
+            continue
+        for d, n, e in (("북", km, 0), ("동", 0, km), ("남", -km, 0), ("서", 0, -km)):
+            la, ln = offset_point(lat, lng, n, e)
+            pts.append({"label": f"{base} {d}{km}km", "lat": la, "lng": ln})
+    pts.extend(cfg.get("named_points", []))
+    return pts
+
+
+def norm(s: str) -> str:
+    return re.sub(r"[\s·\-_()\[\]]", "", s or "").lower()
+
+
+def is_target(item: dict, target: dict) -> bool:
+    pid = str(target.get("place_id") or "").strip()
+    if pid:
+        return str(item.get("id")) == pid
+    name = norm(target.get("name", ""))
+    if not name or name not in norm(item.get("name", "")):
+        return False
+    hint = norm(target.get("address_hint", ""))
+    addr = norm(item.get("address", ""))
+    return not (hint and addr and hint not in addr)  # 주소를 알면 지점까지 확인
+
+
+def rank_target(items: list[dict], target: dict) -> dict:
+    """items: 화면 순서 [{id,name,is_ad,...}] → 순위 계산."""
+    out = {"exposed_rank": None, "organic_rank": None, "ad_rank": None,
+           "place_id": "", "name": "", "total_seen": len(items),
+           "ad_slots": sum(1 for i in items if i.get("is_ad"))}
+    organic = 0
+    for pos, it in enumerate(items, 1):
+        if not it.get("is_ad"):
+            organic += 1
+        if not is_target(it, target):
+            continue
+        out["place_id"] = out["place_id"] or str(it.get("id", ""))
+        out["name"] = out["name"] or it.get("name", "")
+        if out["exposed_rank"] is None:
+            out["exposed_rank"] = pos
+        if it.get("is_ad"):
+            out["ad_rank"] = out["ad_rank"] or pos
+        elif out["organic_rank"] is None:
+            out["organic_rank"] = organic
+    tops = [i.get("name", "") for i in items if not i.get("is_ad")][:3]
+    for k, nm in zip(("top1", "top2", "top3"), tops + ["", "", ""]):
+        out[k] = nm
+    return out
+
+
+def walk_json(obj, found: dict, lists: list) -> None:
+    """GraphQL 응답에서 업체 정보(id,name,x,y,주소)와 업체 배열을 재귀 수집."""
+    if isinstance(obj, dict):
+        pid, name = obj.get("id"), obj.get("name")
+        if pid and name and re.fullmatch(r"\d{5,}", str(pid)):
+            rec = found.setdefault(str(pid), {})
+            rec["name"] = name
+            for k_src, k_dst in (("x", "x"), ("y", "y"), ("roadAddress", "address"),
+                                 ("address", "address"), ("category", "category")):
+                if obj.get(k_src) and not rec.get(k_dst):
+                    rec[k_dst] = obj[k_src]
+        for v in obj.values():
+            walk_json(v, found, lists)
+    elif isinstance(obj, list):
+        biz = [o for o in obj if isinstance(o, dict) and o.get("id") and o.get("name")]
+        if len(biz) >= 3:
+            lists.append([{"id": str(o["id"]), "name": o["name"],
+                           "is_ad": bool(o.get("adId") or o.get("isAdItem") or o.get("adDescription"))}
+                          for o in biz])
+        for v in obj:
+            walk_json(v, found, lists)
+
+
+# ---------------------------------------------------------------- 브라우저
+
+DOM_JS = r"""
+() => {
+  const re = /\/(?:restaurant|place|cafe|hairshop|hospital|accommodation)\/(\d+)/;
+  const link = li => [...li.querySelectorAll('a[href]')].find(a => re.test(a.getAttribute('href')));
+  const out = [];
+  for (const li of document.querySelectorAll('li')) {
+    const a = link(li); if (!a) continue;
+    const up = li.parentElement && li.parentElement.closest('li');
+    if (up && link(up)) continue;                       // 중첩 li 제외(바깥 칸만)
+    const id = a.getAttribute('href').match(re)[1];
+    const text = (li.innerText || '').trim();
+    const isAd = [...li.querySelectorAll('span,em,i,strong,div,svg')].some(e => (e.textContent || '').trim() === '광고')
+      || !!li.querySelector('[class*="ad_badge" i],[class*="adBadge" i],[aria-label="광고"],[data-ad],[data-ad-id]');
+    const nameEl = li.querySelector('span.TYaxT, span.place_bluelink, .place_bluelink, [class*="name" i]');
+    let name = (nameEl && nameEl.innerText || '').trim();
+    if (!name) name = text.split('\n').map(s => s.trim()).find(s => s && s !== '광고') || '';
+    out.push({ id, name, is_ad: isAd });
+  }
+  return out;
+}
+"""
+
+SCROLL_JS = r"""
+() => {
+  const c = document.querySelector('#_list_scroll_container') ||
+            [...document.querySelectorAll('div')].find(d => d.scrollHeight > d.clientHeight + 200 &&
+              /(auto|scroll)/.test(getComputedStyle(d).overflowY)) || document.scrollingElement;
+  c.scrollTop = c.scrollHeight; window.scrollTo(0, document.body.scrollHeight);
+  return document.querySelectorAll('li').length;
+}
+"""
+
+NEXT_PAGE_SELECTORS = ['a:has-text("다음페이지")', 'a[aria-label*="다음"]', 'button:has-text("다음")']
+
+
+def new_context(browser, pw, lat, lng):
+    dev = dict(pw.devices["iPhone 13"])
+    dev.pop("default_browser_type", None)
+    return browser.new_context(**dev, locale="ko-KR", timezone_id="Asia/Seoul",
+                               geolocation={"latitude": lat, "longitude": lng},
+                               permissions=["geolocation"])
+
+
+def collect_page(page, max_scrolls=25) -> list[dict]:
+    stable, last = 0, -1
+    for _ in range(max_scrolls):
+        page.evaluate(SCROLL_JS)
+        page.wait_for_timeout(700)
+        n = len(page.evaluate(DOM_JS))
+        stable = stable + 1 if n == last else 0
+        last = n
+        if stable >= 2:
+            break
+    return page.evaluate(DOM_JS)
+
+
+def check_point(context, keyword: str, point: dict, cfg: dict, shot: Path | None = None) -> dict:
+    found, lists = {}, []
+
+    def on_resp(r):
+        try:
+            if "graphql" in r.url or "json" in (r.headers.get("content-type") or ""):
+                walk_json(r.json(), found, lists)
+        except Exception:
+            pass
+
+    page = context.new_page()
+    page.on("response", on_resp)
+    url = LIST_URL.format(q=quote(keyword), lng=point["lng"], lat=point["lat"])
+    page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    try:
+        page.wait_for_selector("li a[href]", timeout=15000)
+    except Exception:
+        pass
+    items, seen_keys = [], set()
+    for _ in range(max(1, int(cfg.get("max_pages", 1)))):
+        for it in collect_page(page):
+            if (it["id"], it["is_ad"]) in seen_keys:
+                continue
+            seen_keys.add((it["id"], it["is_ad"]))
+            items.append(it)
+        nxt = None
+        for sel in NEXT_PAGE_SELECTORS:
+            loc = page.locator(sel)
+            if loc.count() and loc.first.is_enabled():
+                nxt = loc.first
+                break
+        if not nxt:
+            break
+        before = page.evaluate(DOM_JS)
+        nxt.click()
+        page.wait_for_timeout(1500)
+        if page.evaluate(DOM_JS) == before:
+            break
+    source = "dom"
+    if not items and lists:                       # 화면 구조가 바뀌었을 때 API 순서로 대체
+        items, source = max(lists, key=len), "api"
+    for it in items:                              # API 정보로 이름·주소 보강
+        info = found.get(it["id"], {})
+        it["name"] = info.get("name") or it["name"]
+        it["address"] = info.get("address", "")
+        it["x"], it["y"] = info.get("x"), info.get("y")
+    if shot:
+        page.screenshot(path=str(shot), full_page=False)
+    page.close()
+    res = rank_target(items, cfg["target"])
+    res["source"] = source
+    tgt = next((i for i in items if str(i["id"]) == res["place_id"]), None)
+    res["_target_xy"] = (float(tgt["y"]), float(tgt["x"])) if tgt and tgt.get("x") and tgt.get("y") else None
+    res["_items"] = items
+    return res
+
+
+# ---------------------------------------------------------------- 실행
+
+def fmt(v):
+    return "-" if v in (None, "") else str(v)
+
+
+def append_csv(rows: list[dict]) -> Path:
+    HIST.mkdir(exist_ok=True)
+    path = HIST / "ranks.csv"
+    new = not path.exists()
+    with path.open("a", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=CSV_FIELDS, extrasaction="ignore")
+        if new:
+            w.writeheader()
+        w.writerows(rows)
+    return path
+
+
+def main(argv=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description="네이버 플레이스 GPS 순위 측정")
+    ap.add_argument("--config", default=str(BASE / "config.json"))
+    ap.add_argument("--headed", action="store_true", help="브라우저 창을 띄워서 보기")
+    ap.add_argument("--once-point", type=int, default=None, help="지점 하나만(번호) 측정")
+    args = ap.parse_args(argv)
+    cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+
+    from playwright.sync_api import sync_playwright
+    exe = os.environ.get("CHROMIUM_PATH") or None
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    rows, latest = [], []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=cfg.get("headless", True) and not args.headed,
+                                     executable_path=exe)
+        center = None
+        points = build_points(cfg)
+        for kw in cfg["keywords"]:
+            print(f"\n[{now}] 키워드 '{kw}'  (대상: {cfg['target'].get('place_id') or cfg['target']['name']})")
+            print(f"{'지점':<20}{'노출':>5}{'자연':>5}{'광고칸':>6}{'수집':>5}  1위")
+            idx = 0
+            while idx < len(points):
+                if args.once_point is not None and idx != args.once_point:
+                    idx += 1
+                    continue
+                p = points[idx]
+                ctx = new_context(browser, pw, p["lat"], p["lng"])
+                shot = None
+                if cfg.get("screenshot"):
+                    (HIST / "shots").mkdir(parents=True, exist_ok=True)
+                    shot = HIST / "shots" / f"{datetime.now():%Y%m%d_%H%M}_{kw}_{idx:02d}.png"
+                try:
+                    r = check_point(ctx, kw, p, cfg, shot)
+                    r["status"] = "found" if r["exposed_rank"] else ("not_found" if r["total_seen"] else "empty")
+                except Exception as e:  # 한 지점 실패가 전체를 멈추지 않게
+                    r = {"status": "error", "error": str(e).splitlines()[0][:160], "total_seen": 0}
+                finally:
+                    ctx.close()
+                # 첫 측정에서 가게 실제 좌표를 알게 되면 링을 가게 기준으로 다시 잡는다
+                if center is None and r.get("_target_xy") and args.once_point is None:
+                    center = r["_target_xy"]
+                    points = points[:idx + 1] + build_points(cfg, center, "가게")
+                    print(f"  ↳ 가게 좌표 확인 {center} — 이후 지점은 가게 기준으로 측정")
+                row = {"checked_at": now, "keyword": kw, "point": p["label"],
+                       "lat": p["lat"], "lng": p["lng"], **{k: r.get(k) for k in CSV_FIELDS if k in r}}
+                rows.append(row)
+                latest.append({**row, "list": [{k: i.get(k) for k in ("id", "name", "is_ad")}
+                                               for i in r.get("_items", [])][:60]})
+                print(f"{p['label']:<20}{fmt(r.get('exposed_rank')):>5}{fmt(r.get('organic_rank')):>5}"
+                      f"{fmt(r.get('ad_rank')):>6}{fmt(r.get('total_seen')):>5}  {r.get('top1') or r.get('error', '')}")
+                idx += 1
+                if idx < len(points):
+                    time.sleep(random.uniform(*cfg.get("delay_sec", [3, 6])))
+        browser.close()
+    path = append_csv(rows)
+    (HIST / "latest.json").write_text(json.dumps(latest, ensure_ascii=False, indent=1), encoding="utf-8")
+    found = [r for r in rows if r.get("exposed_rank")]
+    if found:
+        best = min(found, key=lambda r: r["exposed_rank"])
+        print(f"\n요약: {len(found)}/{len(rows)}개 지점에서 노출. 최고 {best['exposed_rank']}위 ({best['point']})."
+              f"  맨 위(1위) 지점 수: {sum(1 for r in found if r['exposed_rank'] == 1)}")
+    elif rows and all(r.get("status") == "error" for r in rows):
+        print("\n요약: 모든 지점 접속 실패 — 인터넷 연결/네이버 차단 여부 확인 (--headed 로 화면 확인)")
+    else:
+        print("\n요약: 대상 가게를 찾지 못함 — config.json 의 target(name/place_id) 확인")
+    print(f"기록: {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
