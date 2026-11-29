@@ -70,6 +70,7 @@ button { color: inherit; }
 .sidebar-section { padding: 0 4px 27px; border-bottom: 1px solid var(--line); }
 .sidebar h2 { margin: 0 0 12px; font-size: 15px; letter-spacing: -.2px; }
 .global-levels { display: grid; grid-template-columns: 1fr; gap: 7px; }
+.shuffle-all { width: 100%; margin-top: 10px; }
 .level-button {
   min-height: 40px;
   padding: 5px 10px;
@@ -123,9 +124,13 @@ h1 { margin: 0; font-size: clamp(26px, 3vw, 36px); letter-spacing: -1.2px; line-
 }
 .problem-card:focus-visible { outline: 3px solid #7ba7ef; outline-offset: 3px; }
 .card-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-bottom: 18px; border-bottom: 1px solid #edf0f5; }
+.card-title-row, .card-heading-controls { display: flex; align-items: center; gap: 12px; }
 .topic-title { margin: 0; font-size: 22px; font-weight: 850; letter-spacing: -.5px; }
 .card-levels { display: flex; flex: 0 0 auto; gap: 7px; }
 .card-levels .level-button { min-width: 70px; padding: 4px 10px; font-size: 14px; }
+.shuffle-card { min-height: 36px; padding: 5px 10px; white-space: nowrap; font-size: 13px; }
+.question-meta { display: flex; align-items: baseline; gap: 9px; margin: 14px 0 -7px; color: var(--muted); font-size: 13px; }
+.question-meta small { font-size: 12px; }
 .question-body { padding-top: 19px; font-size: 22px; line-height: 1.8; overflow-wrap: anywhere; }
 .question-body p { margin: 0 0 12px; }
 .question-figure, .solution-figure { max-width: min(520px, 100%); margin: 18px auto; color: #222b3b; }
@@ -190,6 +195,8 @@ h1 { margin: 0; font-size: clamp(26px, 3vw, 36px); letter-spacing: -1.2px; line-
 .choice-row { display: flex; align-items: center; gap: 10px; min-height: 39px; font-size: 16px; cursor: pointer; }
 .choice-row input { width: 19px; height: 19px; accent-color: #245cba; }
 .explanation-choice { margin-top: 12px; }
+.print-count-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }
+.print-count-row input { width: 68px; min-height: 38px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 22px; }
 .dialog-close { position: absolute; top: 13px; right: 15px; width: 38px; height: 38px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; font-size: 28px; line-height: 1; }
 .dialog-close:hover { background: #f1f4f9; }
@@ -207,10 +214,11 @@ h1 { margin: 0; font-size: clamp(26px, 3vw, 36px); letter-spacing: -1.2px; line-
   .topbar .button { min-height: 38px; padding: 6px 9px; font-size: 12px; white-space: nowrap; }
   .page-layout { display: block; min-height: 0; }
   .sidebar { padding: 13px 15px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .sidebar-section { display: flex; align-items: center; gap: 12px; padding: 0 0 12px; }
+  .sidebar-section { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 0 0 12px; }
   .sidebar-section h2 { flex: 0 0 auto; margin: 0; }
   .global-levels { display: flex; flex: 1; gap: 5px; }
   .global-levels .level-button { flex: 1; min-height: 36px; padding: 4px 6px; font-size: 13px; }
+  .shuffle-all { margin-top: 0; }
   .unit-navigation { display: flex; align-items: center; gap: 4px; padding: 11px 0 0; overflow-x: auto; }
   .unit-navigation h2 { flex: 0 0 auto; margin: 0 4px 0 0; }
   .unit-link { flex: 0 0 auto; width: auto; margin: 0; padding: 6px 10px; font-size: 13px; white-space: nowrap; }
@@ -221,6 +229,7 @@ h1 { margin: 0; font-size: clamp(26px, 3vw, 36px); letter-spacing: -1.2px; line-
   .problem-list { gap: 13px; }
   .problem-card { padding: 18px 15px; border-radius: 14px; }
   .card-heading { align-items: flex-start; flex-direction: column; gap: 12px; padding-bottom: 13px; }
+  .card-title-row, .card-heading-controls { width: 100%; justify-content: space-between; }
   .topic-title { font-size: 19px; }
   .card-levels { width: 100%; }
   .card-levels .level-button { flex: 1; min-width: 0; }

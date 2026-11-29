@@ -6,7 +6,7 @@
   var CIRCLED = ["①", "②", "③", "④", "⑤"];
   var bank = globalThis.BANK || {};
   var units = Array.isArray(bank.units) ? bank.units : [];
-  var problems = Array.isArray(bank.problems) ? bank.problems : [];
+  var generators = Array.isArray(bank.generators) ? bank.generators : [];
   var state = loadState();
   var activeUnit = "all";
   var groups = [];
@@ -24,12 +24,13 @@
     try {
       var saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
       return {
+        cards: saved && saved.cards && typeof saved.cards === "object" ? saved.cards : {},
         levels: saved && saved.levels && typeof saved.levels === "object" ? saved.levels : {},
         results: saved && saved.results && typeof saved.results === "object" ? saved.results : {}
       };
     } catch (error) {
       console.warn("저장된 학습 기록을 읽지 못했습니다.", error);
-      return { levels: {}, results: {} };
+      return { cards: {}, levels: {}, results: {} };
     }
   }
 
@@ -41,32 +42,53 @@
     }
   }
 
-  function groupKey(problem) {
-    return String(problem.unit) + "|" + problem.topic;
+  function randomSeed() {
+    return Math.floor(Math.random() * 2147483649);
+  }
+
+  function newSeed(previousSeed) {
+    var seed = randomSeed();
+    return seed === Number(previousSeed) ? (seed + 1) % 2147483649 : seed;
+  }
+
+  function getGenerator(group, level) {
+    return group.generators.find(function (generator) { return Number(generator.level) === Number(level); });
+  }
+
+  function getCardState(group) {
+    var card = state.cards[group.key];
+    if (!card || !getGenerator(group, card.level) || !Number.isInteger(Number(card.seed)) || Number(card.seed) < 0 || Number(card.seed) > 2147483648) {
+      var legacyLevel = Number(state.levels[group.key]);
+      var level = getGenerator(group, legacyLevel) ? legacyLevel : Number(group.generators[0].level);
+      card = { level: level, seed: randomSeed() };
+      state.cards[group.key] = card;
+      saveState();
+    }
+    return card;
   }
 
   function getSelectedLevel(group) {
-    var level = Number(state.levels[group.key]);
-    return group.problems.some(function (problem) { return problem.level === level; }) ? level : 1;
+    return Number(getCardState(group).level);
   }
 
   function getSelectedProblem(group) {
-    var level = getSelectedLevel(group);
-    return group.problems.find(function (problem) { return problem.level === level; }) || group.problems[0];
+    var card = getCardState(group);
+    var generator = getGenerator(group, card.level);
+    return generator && typeof bank.make === "function" ? bank.make(generator.id, Number(card.seed)) : null;
   }
 
   function buildGroups() {
     var byKey = new Map();
-    problems.forEach(function (problem) {
-      if (!problem || !Number.isInteger(Number(problem.unit)) || !problem.topic) return;
-      var key = groupKey(problem);
+    generators.forEach(function (generator) {
+      if (!generator || !Number.isInteger(Number(generator.unit)) || !generator.topic || !generator.id) return;
+      var key = String(generator.unit) + "|" + generator.topic;
       if (!byKey.has(key)) {
-        byKey.set(key, { key: key, unit: Number(problem.unit), topic: String(problem.topic), problems: [] });
+        byKey.set(key, { key: key, unit: Number(generator.unit), topic: String(generator.topic), generators: [] });
       }
-      byKey.get(key).problems.push(problem);
+      byKey.get(key).generators.push(generator);
     });
     groups = Array.from(byKey.values()).map(function (group) {
-      group.problems.sort(function (a, b) { return Number(a.level) - Number(b.level); });
+      group.generators.sort(function (a, b) { return Number(a.level) - Number(b.level); });
       return group;
     }).sort(function (a, b) {
       return a.unit - b.unit; // stable sort keeps data order t1→t4 within a unit
@@ -110,13 +132,13 @@
     problemCount.textContent = visibleGroups.length + "개 토픽 · " + visibleGroups.length + "문제";
     updateNavigation();
 
-    if (problems.length === 0) {
+    if (generators.length === 0) {
       var empty = document.createElement("div");
       empty.className = "empty-state";
       var title = document.createElement("strong");
       title.textContent = "문제 데이터 없음";
       var detail = document.createElement("span");
-      detail.textContent = "문제 데이터가 준비되면 이곳에서 학습을 시작할 수 있어요.";
+      detail.textContent = "생성기 데이터가 준비되면 이곳에서 학습을 시작할 수 있어요.";
       empty.append(title, detail);
       problemList.appendChild(empty);
       updateProgress();
@@ -134,7 +156,7 @@
 
     visibleGroups.forEach(function (group) {
       var selected = getSelectedProblem(group);
-      if (selected) problemList.appendChild(renderCard(group, selected));
+      if (selected) problemList.appendChild(renderCard(group, selected, visibleGroups.indexOf(group) + 1));
     });
     updateGlobalLevelButtons();
     updateProgress();
@@ -160,26 +182,41 @@
     });
   }
 
-  function renderCard(group, problem) {
+  function renderCard(group, problem, questionNumber) {
     var card = document.createElement("article");
     card.className = "problem-card";
     card.tabIndex = 0;
-    card.dataset.problemId = String(problem.id || group.key + "-L" + problem.level);
+    card.dataset.problemId = String(problem.id);
 
     var heading = document.createElement("div");
     heading.className = "card-heading";
     var topic = document.createElement("h2");
     topic.className = "topic-title";
     topic.textContent = group.topic;
+    var titleRow = document.createElement("div");
+    titleRow.className = "card-title-row";
+    var shuffle = document.createElement("button");
+    shuffle.type = "button";
+    shuffle.className = "button button-quiet shuffle-card";
+    shuffle.textContent = "🔀 새 문제";
+    shuffle.addEventListener("click", function () {
+      var cardState = getCardState(group);
+      cardState.seed = newSeed(cardState.seed);
+      saveState();
+      renderAll();
+    });
+    titleRow.append(topic, shuffle);
+    var controls = document.createElement("div");
+    controls.className = "card-heading-controls";
     var levelControls = document.createElement("div");
     levelControls.className = "card-levels";
     levelControls.setAttribute("role", "group");
     levelControls.setAttribute("aria-label", group.topic + " 난도 선택");
     [1, 2, 3].forEach(function (level) {
-      var exists = group.problems.some(function (item) { return Number(item.level) === level; });
+      var exists = Boolean(getGenerator(group, level));
       var button = createLevelButton(level, Number(problem.level) === level, function () {
         if (!exists) return;
-        state.levels[group.key] = level;
+        getCardState(group).level = level;
         saveState();
         renderAll();
       });
@@ -187,8 +224,18 @@
       if (!exists) button.title = "이 난도 문제는 아직 없습니다.";
       levelControls.appendChild(button);
     });
-    heading.append(topic, levelControls);
+    controls.append(levelControls);
+    heading.append(titleRow, controls);
     card.appendChild(heading);
+
+    var meta = document.createElement("p");
+    meta.className = "question-meta";
+    var number = document.createElement("span");
+    number.textContent = "문제 " + questionNumber;
+    var variant = document.createElement("small");
+    variant.textContent = "변형 #" + problem.seed;
+    meta.append(number, variant);
+    card.appendChild(meta);
 
     var question = document.createElement("div");
     question.className = "question-body";
@@ -372,9 +419,18 @@
     if (!button) return;
     var level = Number(button.dataset.globalLevel);
     groups.forEach(function (group) {
-      if (group.problems.some(function (problem) { return Number(problem.level) === level; })) {
-        state.levels[group.key] = level;
+      if (getGenerator(group, level)) {
+        getCardState(group).level = level;
       }
+    });
+    saveState();
+    renderAll();
+  }
+
+  function shuffleVisibleGroups() {
+    selectedGroups().forEach(function (group) {
+      var cardState = getCardState(group);
+      cardState.seed = newSeed(cardState.seed);
     });
     saveState();
     renderAll();
@@ -411,51 +467,80 @@
     return getSelectedProblem(group);
   }
 
+  function printableProblems(group, count) {
+    var current = printableProblem(group);
+    if (!current) return [];
+    var problems = [current];
+    var seeds = new Set([Number(current.seed)]);
+    var generator = getGenerator(group, current.level);
+    if (!generator || typeof bank.make !== "function") return problems;
+    while (problems.length < count) {
+      var seed = randomSeed();
+      while (seeds.has(seed)) seed = (seed + 1) % 2147483649;
+      seeds.add(seed);
+      var problem = bank.make(generator.id, seed);
+      if (problem) problems.push(problem);
+    }
+    return problems;
+  }
+
+  function getPrintCount() {
+    var input = document.getElementById("print-count");
+    var count = Number(input.value);
+    if (!Number.isInteger(count)) count = 1;
+    count = Math.max(1, Math.min(10, count));
+    input.value = String(count);
+    return count;
+  }
+
   function buildPrintDocument(includeSolutions, range) {
     var selected = range === "all"
       ? groups
       : selectedGroups();
+    var printCount = getPrintCount();
     var title = document.createElement("h1");
     title.className = "print-title";
     title.textContent = "까까 최상위 수학 · 중1 2학기";
     var subtitle = document.createElement("p");
     subtitle.className = "print-subtitle";
-    subtitle.textContent = range === "all" ? "전체 단원 문제" : (activeUnit === "all" ? "1단원 문제" : pageTitle.textContent + " 문제");
+    subtitle.textContent = range === "all" || activeUnit === "all" ? "전체 단원 문제" : pageTitle.textContent + " 문제";
     printRoot.textContent = "";
     printRoot.append(title, subtitle);
 
     var printProblems = [];
-    selected.forEach(function (group, index) {
-      var problem = printableProblem(group);
-      if (!problem) return;
-      printProblems.push({ group: group, problem: problem });
-      var section = document.createElement("section");
-      section.className = "print-problem";
-      var heading = document.createElement("h2");
-      heading.textContent = group.unit + "단원 · " + group.topic + " · " + LEVEL_NAMES[problem.level];
-      var question = document.createElement("div");
-      question.className = "print-question";
-      question.innerHTML = problem.q || "";
-      section.append(heading, question);
-      if (problem.figure) {
-        var figure = document.createElement("div");
-        figure.className = "print-figure";
-        figure.innerHTML = problem.figure;
-        section.appendChild(figure);
-      }
-      var choices = document.createElement("div");
-      choices.className = "print-choices";
-      (Array.isArray(problem.choices) ? problem.choices : []).slice(0, 5).forEach(function (choice, choiceIndex) {
-        var option = document.createElement("span");
-        option.textContent = CIRCLED[choiceIndex] + " " + String(choice);
-        choices.appendChild(option);
+    var questionNumber = 0;
+    selected.forEach(function (group) {
+      printableProblems(group, printCount).forEach(function (problem) {
+        questionNumber += 1;
+        var entry = { group: group, problem: problem, questionNumber: questionNumber };
+        printProblems.push(entry);
+        var section = document.createElement("section");
+        section.className = "print-problem";
+        var number = document.createElement("p");
+        number.className = "print-subtitle print-question-number";
+        number.textContent = "문제 " + questionNumber + " · 변형 #" + problem.seed;
+        var heading = document.createElement("h2");
+        heading.textContent = group.unit + "단원 · " + group.topic + " · " + LEVEL_NAMES[problem.level];
+        var question = document.createElement("div");
+        question.className = "print-question";
+        question.innerHTML = problem.q || "";
+        section.append(number, heading, question);
+        if (problem.figure) {
+          var figure = document.createElement("div");
+          figure.className = "print-figure";
+          figure.innerHTML = problem.figure;
+          section.appendChild(figure);
+        }
+        var choices = document.createElement("div");
+        choices.className = "print-choices";
+        (Array.isArray(problem.choices) ? problem.choices : []).slice(0, 5).forEach(function (choice, choiceIndex) {
+          var option = document.createElement("span");
+          option.textContent = CIRCLED[choiceIndex] + " " + String(choice);
+          choices.appendChild(option);
+        });
+        section.appendChild(choices);
+        printRoot.appendChild(section);
       });
-      section.appendChild(choices);
-      var number = document.createElement("p");
-      number.className = "print-subtitle";
-      number.textContent = "문제 " + (index + 1);
-      section.insertBefore(number, heading);
-      printRoot.appendChild(section);
     });
 
     if (includeSolutions && printProblems.length) {
@@ -469,7 +554,8 @@
         var item = document.createElement("article");
         item.className = "print-solution";
         var heading = document.createElement("h3");
-        heading.textContent = entry.group.unit + "단원 · " + entry.group.topic + " · " + LEVEL_NAMES[problem.level];
+        heading.textContent = "문제 " + entry.questionNumber + " · 변형 #" + problem.seed + " · " +
+          entry.group.unit + "단원 · " + entry.group.topic + " · " + LEVEL_NAMES[problem.level];
         var answer = document.createElement("p");
         answer.className = "print-answer";
         answer.textContent = "정답: " + CIRCLED[Number(problem.answer)] + " " + String((problem.choices || [])[Number(problem.answer)] || "");
@@ -501,6 +587,7 @@
 
   document.querySelector(".unit-navigation").addEventListener("click", handleUnitClick);
   document.querySelector(".global-levels").addEventListener("click", handleGlobalLevel);
+  document.getElementById("shuffle-all").addEventListener("click", shuffleVisibleGroups);
   document.getElementById("open-pdf").addEventListener("click", openModal);
   document.getElementById("close-pdf").addEventListener("click", closeModal);
   document.getElementById("cancel-pdf").addEventListener("click", closeModal);

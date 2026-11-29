@@ -26,6 +26,7 @@
             <button type="button" class="level-button level-2" data-global-level="2" aria-pressed="false">실력</button>
             <button type="button" class="level-button level-3" data-global-level="3" aria-pressed="false">최상위</button>
           </div>
+          <button type="button" class="button button-quiet shuffle-all" id="shuffle-all">🔀 전체 새로 섞기</button>
         </section>
         <nav class="unit-navigation" aria-label="단원">
           <h2>단원</h2>
@@ -59,6 +60,7 @@
         <label class="choice-row"><input type="radio" name="print-range" value="all"> 전체 단원</label>
       </fieldset>
       <label class="choice-row explanation-choice"><input type="checkbox" id="include-solutions"> 해설 포함</label>
+      <label class="print-count-row" for="print-count">문항 수 늘리기 <input id="print-count" type="number" min="1" max="10" step="1" value="1"> 개 (카드당)</label>
       <div class="dialog-actions">
         <button type="button" class="button button-quiet" id="cancel-pdf">취소</button>
         <button type="button" class="button button-primary" id="print-pdf">인쇄하기</button>
@@ -69,8 +71,12 @@
   <div id="print-root" aria-hidden="true"></div>
 
   <script src="data/units.js"></script>
-  <script src="data/geometry.js"></script>
-  <script src="data/solid-stats.js"></script>
+  <script src="data/engine.js"></script>
+  <script src="data/gen-u1.js"></script>
+  <script src="data/gen-u2.js"></script>
+  <script src="data/gen-u3.js"></script>
+  <script src="data/gen-u4.js"></script>
+  <script src="data/gen-u5.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
