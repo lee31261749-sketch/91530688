@@ -416,7 +416,7 @@ def main(argv=None) -> int:
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
 
     fast = cfg.get("mode", "fast") != "browser" and not args.headed
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = (datetime.utcnow() + __import__("datetime").timedelta(hours=9)).strftime("%Y-%m-%d %H:%M")  # 한국시간
     rows, latest = [], []
     pw_cm = browser = pw = None
     if not fast:
