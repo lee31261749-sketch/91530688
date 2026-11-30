@@ -415,7 +415,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
 
-    fast = cfg.get("mode", "fast") != "browser" and not args.headed
+    fast = os.environ.get("RANK_MODE", cfg.get("mode", "fast")) != "browser" and not args.headed
     now = (datetime.utcnow() + __import__("datetime").timedelta(hours=9)).strftime("%Y-%m-%d %H:%M")  # 한국시간
     rows, latest = [], []
     pw_cm = browser = pw = None

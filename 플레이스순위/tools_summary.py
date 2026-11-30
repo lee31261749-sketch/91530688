@@ -16,7 +16,7 @@ with dst.open("a", newline="", encoding="utf-8-sig") as f:
 print(f"### {last} 순위 (춘천명품닭갈비, 첫 화면 10위 기준)\n")
 kws = list(dict.fromkeys(r["keyword"] for r in now))
 pts = list(dict.fromkeys(r["point"] for r in now))
-cell = lambda r: r["exposed_rank"] or (">10" if r["status"] == "not_found" else r["status"])
+cell = lambda r: (r["exposed_rank"] or (">" + (r["total_seen"] or "?") if r["status"] == "not_found" else r["status"])) + (f" (광고 {r['ad_rank']})" if r.get("ad_rank") else "")
 print("| 지점 | " + " | ".join(kws) + " |\n|---|" + "---|" * len(kws))
 for p in pts:
     print(f"| {p} | " + " | ".join(cell(next(r for r in now if r["point"] == p and r["keyword"] == k)) for k in kws) + " |")
