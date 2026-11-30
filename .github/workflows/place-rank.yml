@@ -1,0 +1,32 @@
+name: 플레이스 순위 측정
+on:
+  schedule:
+    - cron: "37 2 * * *"   # 한국시간 11:37
+    - cron: "43 8 * * *"   # 한국시간 17:43
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency: place-rank
+jobs:
+  rank:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: 측정 (빠른 방식, 브라우저 불필요)
+        env: { TZ: Asia/Seoul }
+        run: |
+          cd 플레이스순위
+          python rank.py | tee run.log
+          mkdir -p 측정기록
+          python tools_summary.py >> "$GITHUB_STEP_SUMMARY"
+      - name: 기록 저장
+        run: |
+          cd 플레이스순위
+          git config user.name "place-rank-bot"
+          git config user.email "place-rank-bot@users.noreply.github.com"
+          git add -f 측정기록/
+          git commit -m "chore(순위): 자동 측정 $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M')" || exit 0
+          git pull --rebase -q && git push
